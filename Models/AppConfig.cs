@@ -151,11 +151,34 @@ public sealed class AppConfig
             var json = File.ReadAllText(ConfigPath);
             var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
             NormalizeBlockOrder(cfg);
+            NormalizeShortcutFolders(cfg);
             return cfg;
         }
         catch
         {
             return new AppConfig();
+        }
+    }
+
+    private static void NormalizeShortcutFolders(AppConfig cfg)
+    {
+        bool changed = false;
+        for (int i = 0; i < cfg.Launcher.ShortcutFolders.Count; i++)
+        {
+            if (cfg.Launcher.ShortcutFolders[i].Contains(@"BarPulse\Shortcuts", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.Launcher.ShortcutFolders[i] = @"%APPDATA%\Tasukuba\Shortcuts";
+                changed = true;
+            }
+        }
+        if (cfg.Launcher.ShortcutFolders.Count == 0)
+        {
+            cfg.Launcher.ShortcutFolders.Add(@"%APPDATA%\Tasukuba\Shortcuts");
+            changed = true;
+        }
+        if (changed)
+        {
+            try { cfg.Save(); } catch { }
         }
     }
 

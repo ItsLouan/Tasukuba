@@ -30,18 +30,23 @@ public static class LauncherService
         }
     }
 
-    public static bool AddShortcutFromPath(string sourcePath)
+    public static bool AddShortcutFromPath(string sourcePath, string? targetFolder = null)
     {
         if (string.IsNullOrWhiteSpace(sourcePath))
             return false;
 
-        EnsureShortcutsFolder();
+        var destDir = string.IsNullOrWhiteSpace(targetFolder)
+            ? TasukubaShortcutsDir
+            : Environment.ExpandEnvironmentVariables(targetFolder.Trim());
+
+        try { Directory.CreateDirectory(destDir); } catch { }
+
         try
         {
             var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
             if (File.Exists(sourcePath) && ext is ".lnk" or ".url")
             {
-                var dst = Path.Combine(TasukubaShortcutsDir, Path.GetFileName(sourcePath));
+                var dst = Path.Combine(destDir, Path.GetFileName(sourcePath));
                 File.Copy(sourcePath, dst, overwrite: true);
                 return true;
             }
@@ -55,7 +60,7 @@ public static class LauncherService
                 if (string.IsNullOrWhiteSpace(name))
                     return false;
 
-                var lnkPath = Path.Combine(TasukubaShortcutsDir, $"{name}.lnk");
+                var lnkPath = Path.Combine(destDir, $"{name}.lnk");
                 var shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType is null) return false;
 

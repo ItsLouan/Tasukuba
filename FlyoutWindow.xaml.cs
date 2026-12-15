@@ -1085,28 +1085,42 @@ public partial class FlyoutWindow : Window
     private void AddShortcutFile_Click(object sender, RoutedEventArgs e)
     {
         _suppressDeactivate = true;
+        Topmost = false;
         try
         {
             using var dlg = new System.Windows.Forms.OpenFileDialog
             {
                 Title = "Добавить программу или ярлык в Tasukuba",
                 Filter = "Программы и ярлыки|*.exe;*.lnk;*.url;*.cmd;*.bat|Все файлы|*.*",
-                Multiselect = true
+                Multiselect = true,
+                DereferenceLinks = false
             };
-            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+
+            var owner = new System.Windows.Forms.NativeWindow();
+            owner.AssignHandle(new WindowInteropHelper(this).Handle);
+            try
             {
-                bool added = false;
-                foreach (var f in dlg.FileNames)
+                if (dlg.ShowDialog(owner) == System.Windows.Forms.DialogResult.OK)
                 {
-                    if (LauncherService.AddShortcutFromPath(f))
-                        added = true;
+                    var targetDir = _launcherConfig.ShortcutFolders.FirstOrDefault() ?? LauncherService.TasukubaShortcutsDir;
+                    bool added = false;
+                    foreach (var f in dlg.FileNames)
+                    {
+                        if (LauncherService.AddShortcutFromPath(f, targetDir))
+                            added = true;
+                    }
+                    if (added)
+                        PopulateShortcuts();
                 }
-                if (added)
-                    PopulateShortcuts();
+            }
+            finally
+            {
+                owner.ReleaseHandle();
             }
         }
         finally
         {
+            Topmost = true;
             _suppressDeactivate = false;
             Activate();
         }

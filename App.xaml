@@ -1,0 +1,8 @@
+<Application x:Class="Tasukuba.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <FontFamily x:Key="Win11Font">Segoe UI Variable Text, Segoe UI</FontFamily>
+    </Application.Resources>
+</Application>

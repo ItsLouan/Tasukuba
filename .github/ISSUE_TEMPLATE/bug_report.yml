@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Tasukuba
+title: "[Bug]: "
+labels: [ "bug" ]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: Clear description of what went wrong.
+    validations:
+      required: true
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows Version & DPI
+      placeholder: e.g. Windows 11 26H2 (Build 26300), 150% DPI
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true

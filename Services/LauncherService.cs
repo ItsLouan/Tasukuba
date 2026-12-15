@@ -151,7 +151,53 @@ public static class LauncherService
             }
         }
 
-        return items.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (cfg.ShortcutOrder.Count == 0)
+            return items.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+        var orderMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < cfg.ShortcutOrder.Count; i++)
+        {
+            if (!orderMap.ContainsKey(cfg.ShortcutOrder[i]))
+                orderMap[cfg.ShortcutOrder[i]] = i;
+        }
+
+        return items
+            .OrderBy(i => orderMap.TryGetValue(i.Name, out int idx) ? idx : int.MaxValue)
+            .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    public static bool RemoveShortcut(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
+            return false;
+
+        try
+        {
+            File.Delete(fullPath);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void RevealInExplorer(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{fullPath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+        }
     }
 
     public static List<ProjectFolder> LoadProjects(LauncherConfig cfg)

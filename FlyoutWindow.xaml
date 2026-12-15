@@ -357,15 +357,16 @@
                             </Button>
                         </UniformGrid>
 
-                        <!-- Auto-pulled Shortcuts (with Drag & Drop) -->
+                        <!-- Auto-pulled Shortcuts (with + add button & drag-to-reorder) -->
                         <Grid Margin="2,0,2,4">
-                            <TextBlock Text="Ярлыки" FontSize="11" FontWeight="SemiBold" Foreground="#B8FFFFFF"/>
-                            <TextBlock Text="перетащите файл сюда" FontSize="9.5" Foreground="#60FFFFFF"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            <TextBlock Text="Ярлыки" FontSize="11" FontWeight="SemiBold" Foreground="#B8FFFFFF" VerticalAlignment="Center"/>
+                            <Button Content="+" HorizontalAlignment="Right" Width="22" Height="18" Padding="0"
+                                    FontSize="12" FontWeight="SemiBold" Style="{StaticResource LinkBtn}"
+                                    ToolTip="Добавить программу или ярлык через обзор…"
+                                    Click="AddShortcutFile_Click"/>
                         </Grid>
                         <Border x:Name="ShortcutsDropBorder" Background="#0DFFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1"
-                                CornerRadius="6" Padding="5" Margin="0,0,0,8" AllowDrop="True"
-                                DragEnter="Shortcuts_DragEnter" Drop="Shortcuts_Drop">
+                                CornerRadius="6" Padding="5" Margin="0,0,0,8">
                             <UniformGrid x:Name="ShortcutsGrid" Columns="2"/>
                         </Border>
 

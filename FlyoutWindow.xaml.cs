@@ -21,6 +21,13 @@ public partial class FlyoutWindow : Window
     private LauncherConfig _launcherConfig = new();
     private bool _isDark = true;
     private bool _isClosingForDeactivate;
+    private bool _suppressDeactivate;
+    private DateTime _lastDeactivatedUtc = DateTime.MinValue;
+    private System.Windows.Point _dragStartPoint;
+    private string? _draggedShortcutName;
+
+    public bool WasRecentlyDeactivated =>
+        (DateTime.UtcNow - _lastDeactivatedUtc).TotalMilliseconds < 280;
 
     public FlyoutWindow(Action onRefreshRequested, Action<AppConfig>? onConfigChanged = null)
     {
@@ -230,6 +237,8 @@ public partial class FlyoutWindow : Window
         }
 
         ShortcutsGrid.Columns = GetLayoutColumns();
+        var currentNames = items.Select(x => x.Name).ToList();
+
         foreach (var item in items)
         {
             var row = new Border
@@ -239,15 +248,71 @@ public partial class FlyoutWindow : Window
                 Margin = new Thickness(1),
                 Background = System.Windows.Media.Brushes.Transparent,
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = item.Name
+                AllowDrop = true,
+                ToolTip = $"{item.Name}\nЛКМ — запуск · перетащите для сортировки · ПКМ — меню"
             };
+
+            var menu = new System.Windows.Controls.ContextMenu();
+            var openItem = new System.Windows.Controls.MenuItem { Header = "Открыть" };
+            openItem.Click += (_, _) => { Hide(); LauncherService.Launch(item.FullPath); };
+            var revealItem = new System.Windows.Controls.MenuItem { Header = "Расположение файла" };
+            revealItem.Click += (_, _) => { Hide(); LauncherService.RevealInExplorer(item.FullPath); };
+            var delItem = new System.Windows.Controls.MenuItem { Header = "Удалить ярлык" };
+            delItem.Click += (_, _) =>
+            {
+                LauncherService.RemoveShortcut(item.FullPath);
+                _launcherConfig.ShortcutOrder.RemoveAll(n => string.Equals(n, item.Name, StringComparison.OrdinalIgnoreCase));
+                try { _appConfig.Save(); } catch { }
+                PopulateShortcuts();
+            };
+            menu.Items.Add(openItem);
+            menu.Items.Add(revealItem);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(delItem);
+            row.ContextMenu = menu;
 
             row.MouseEnter += (_, _) => row.Background = new SolidColorBrush(_isDark
                 ? Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)
                 : Color.FromArgb(0x14, 0x00, 0x00, 0x00));
             row.MouseLeave += (_, _) => row.Background = System.Windows.Media.Brushes.Transparent;
+
+            row.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                _dragStartPoint = e.GetPosition(null);
+                _draggedShortcutName = item.Name;
+            };
+            row.PreviewMouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || string.IsNullOrEmpty(_draggedShortcutName))
+                    return;
+
+                var diff = _dragStartPoint - e.GetPosition(null);
+                if (Math.Abs(diff.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                    Math.Abs(diff.Y) > SystemParameters.MinimumVerticalDragDistance)
+                {
+                    var nameToDrag = _draggedShortcutName;
+                    _draggedShortcutName = null;
+                    DragDrop.DoDragDrop(row, nameToDrag, System.Windows.DragDropEffects.Move);
+                }
+            };
+            row.DragOver += (_, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(typeof(string))
+                    ? System.Windows.DragDropEffects.Move
+                    : System.Windows.DragDropEffects.None;
+                e.Handled = true;
+            };
+            row.Drop += (_, e) =>
+            {
+                if (e.Data.GetData(typeof(string)) is string draggedName &&
+                    !string.Equals(draggedName, item.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    ReorderShortcut(currentNames, draggedName, item.Name);
+                }
+            };
             row.MouseLeftButtonUp += (_, _) =>
             {
+                _draggedShortcutName = null;
                 Hide();
                 LauncherService.Launch(item.FullPath);
             };
@@ -281,6 +346,22 @@ public partial class FlyoutWindow : Window
             row.Child = stack;
             ShortcutsGrid.Children.Add(row);
         }
+    }
+
+    private void ReorderShortcut(List<string> currentNames, string draggedName, string targetName)
+    {
+        var order = new List<string>(currentNames);
+        int fromIdx = order.FindIndex(n => string.Equals(n, draggedName, StringComparison.OrdinalIgnoreCase));
+        int toIdx = order.FindIndex(n => string.Equals(n, targetName, StringComparison.OrdinalIgnoreCase));
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return;
+
+        var moved = order[fromIdx];
+        order.RemoveAt(fromIdx);
+        order.Insert(toIdx, moved);
+
+        _launcherConfig.ShortcutOrder = order;
+        try { _appConfig.Save(); } catch { }
+        PopulateShortcuts();
     }
 
     private void PopulateProjects()
@@ -593,8 +674,9 @@ public partial class FlyoutWindow : Window
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if (_isClosingForDeactivate) return;
+        if (_suppressDeactivate || _isClosingForDeactivate) return;
         _isClosingForDeactivate = true;
+        _lastDeactivatedUtc = DateTime.UtcNow;
         Hide();
     }
 
@@ -1000,47 +1082,33 @@ public partial class FlyoutWindow : Window
         LauncherPane.Visibility = Visibility.Visible;
     }
 
-    private void Shortcuts_DragEnter(object sender, System.Windows.DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)
-            ? System.Windows.DragDropEffects.Copy
-            : System.Windows.DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    private void Shortcuts_Drop(object sender, System.Windows.DragEventArgs e)
-    {
-        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
-        {
-            bool added = false;
-            foreach (var f in files)
-            {
-                if (LauncherService.AddShortcutFromPath(f))
-                    added = true;
-            }
-            if (added)
-                PopulateShortcuts();
-        }
-    }
-
     private void AddShortcutFile_Click(object sender, RoutedEventArgs e)
     {
-        using var dlg = new System.Windows.Forms.OpenFileDialog
+        _suppressDeactivate = true;
+        try
         {
-            Title = "Добавить программу или ярлык в Tasukuba",
-            Filter = "Программы и ярлыки|*.exe;*.lnk;*.url;*.cmd;*.bat|Все файлы|*.*",
-            Multiselect = true
-        };
-        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-        {
-            bool added = false;
-            foreach (var f in dlg.FileNames)
+            using var dlg = new System.Windows.Forms.OpenFileDialog
             {
-                if (LauncherService.AddShortcutFromPath(f))
-                    added = true;
+                Title = "Добавить программу или ярлык в Tasukuba",
+                Filter = "Программы и ярлыки|*.exe;*.lnk;*.url;*.cmd;*.bat|Все файлы|*.*",
+                Multiselect = true
+            };
+            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+            {
+                bool added = false;
+                foreach (var f in dlg.FileNames)
+                {
+                    if (LauncherService.AddShortcutFromPath(f))
+                        added = true;
+                }
+                if (added)
+                    PopulateShortcuts();
             }
-            if (added)
-                PopulateShortcuts();
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            Activate();
         }
     }
 
@@ -1081,11 +1149,20 @@ public partial class FlyoutWindow : Window
 
     private string? PickFolder(string initialPath)
     {
-        using var dlg = new System.Windows.Forms.FolderBrowserDialog
+        _suppressDeactivate = true;
+        try
         {
-            InitialDirectory = LauncherService.ResolvePath(initialPath)
-        };
-        return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog
+            {
+                InitialDirectory = LauncherService.ResolvePath(initialPath)
+            };
+            return dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dlg.SelectedPath : null;
+        }
+        finally
+        {
+            _suppressDeactivate = false;
+            Activate();
+        }
     }
 
     private void BrowseGoogle_Click(object sender, RoutedEventArgs e)

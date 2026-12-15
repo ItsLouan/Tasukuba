@@ -41,6 +41,9 @@ public sealed class LauncherConfig
     [
         @"%APPDATA%\Tasukuba\Shortcuts"
     ];
+
+    [JsonPropertyName("shortcutOrder")]
+    public List<string> ShortcutOrder { get; set; } = [];
 }
 
 public sealed class WeatherConfig

@@ -228,7 +228,7 @@ public partial class MainWindow : Window
 
     public void ToggleFlyout()
     {
-        if (_flyout.IsVisible)
+        if (_flyout.IsVisible || _flyout.WasRecentlyDeactivated)
         {
             _flyout.Hide();
             return;

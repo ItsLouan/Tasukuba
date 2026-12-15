@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
 using LibreHardwareMonitor.Hardware;
@@ -22,6 +23,8 @@ public sealed class HardwareMonitorService : IDisposable
     private Computer? _lhmComputer;
     private IHardware? _lhmCpu;
     private bool _lhmAttempted;
+    private PerformanceCounter? _thermalCounter;
+    private bool _thermalAttempted;
 
     public bool IsAdmin => _isAdmin;
 
@@ -35,6 +38,8 @@ public sealed class HardwareMonitorService : IDisposable
         if (enableCpuTempSensor)
         {
             InitializeLhm();
+            if (_lhmCpu is null)
+                InitializeThermalZoneCounter();
         }
     }
 
@@ -119,6 +124,34 @@ public sealed class HardwareMonitorService : IDisposable
         }
     }
 
+    private void InitializeThermalZoneCounter()
+    {
+        if (_thermalAttempted) return;
+        _thermalAttempted = true;
+
+        try
+        {
+            var cat = new PerformanceCounterCategory("Thermal Zone Information");
+            var instances = cat.GetInstanceNames();
+            if (instances.Length == 0) return;
+
+            // Prefer tz00 / cpu / ectz thermal zone if present
+            var chosen = instances.FirstOrDefault(n => n.Contains("tz00", StringComparison.OrdinalIgnoreCase))
+                         ?? instances.FirstOrDefault(n => n.Contains("cpu", StringComparison.OrdinalIgnoreCase))
+                         ?? instances.FirstOrDefault(n => n.Contains("ectz", StringComparison.OrdinalIgnoreCase))
+                         ?? instances[0];
+
+            var pc = new PerformanceCounter("Thermal Zone Information", "Temperature", chosen, readOnly: true);
+            _ = pc.NextValue();
+            _thermalCounter = pc;
+        }
+        catch
+        {
+            _thermalCounter?.Dispose();
+            _thermalCounter = null;
+        }
+    }
+
     private void PrimeCpuCounters()
     {
         if (NativeMethods.GetSystemTimes(out var idle, out var kernel, out var user))
@@ -165,46 +198,63 @@ public sealed class HardwareMonitorService : IDisposable
 
     private double? SampleCpuTemp()
     {
-        if (_lhmCpu is null) return null;
-
-        try
+        if (_lhmCpu is not null)
         {
-            _lhmCpu.Update();
-            ISensor? preferred = null;
-            ISensor? fallback = null;
-
-            foreach (var sensor in _lhmCpu.Sensors)
+            try
             {
-                if (sensor.SensorType != SensorType.Temperature || sensor.Value is null || sensor.Value <= 0)
-                    continue;
+                _lhmCpu.Update();
+                ISensor? preferred = null;
+                ISensor? fallback = null;
 
-                var name = sensor.Name ?? string.Empty;
-                if (name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("Tdie", StringComparison.OrdinalIgnoreCase))
+                foreach (var sensor in _lhmCpu.Sensors)
                 {
-                    preferred = sensor;
-                    break;
+                    if (sensor.SensorType != SensorType.Temperature || sensor.Value is null || sensor.Value <= 0)
+                        continue;
+
+                    var name = sensor.Name ?? string.Empty;
+                    if (name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
+                        name.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
+                        name.Contains("Tdie", StringComparison.OrdinalIgnoreCase))
+                    {
+                        preferred = sensor;
+                        break;
+                    }
+
+                    if (name.Contains("Core Max", StringComparison.OrdinalIgnoreCase) ||
+                        name.Contains("Core Average", StringComparison.OrdinalIgnoreCase))
+                    {
+                        preferred ??= sensor;
+                    }
+                    else
+                    {
+                        fallback ??= sensor;
+                    }
                 }
 
-                if (name.Contains("Core Max", StringComparison.OrdinalIgnoreCase) ||
-                    name.Contains("Core Average", StringComparison.OrdinalIgnoreCase))
-                {
-                    preferred ??= sensor;
-                }
-                else
-                {
-                    fallback ??= sensor;
-                }
+                var chosen = preferred ?? fallback;
+                if (chosen?.Value is float v)
+                    return Math.Round(v, 0);
             }
+            catch
+            {
+            }
+        }
 
-            var chosen = preferred ?? fallback;
-            return chosen?.Value is float v ? Math.Round(v, 0) : null;
-        }
-        catch
+        if (_thermalCounter is not null)
         {
-            return null;
+            try
+            {
+                double kelvin = _thermalCounter.NextValue();
+                double celsius = kelvin - 273.15;
+                if (celsius is >= 15 and <= 115)
+                    return Math.Round(celsius, 0);
+            }
+            catch
+            {
+            }
         }
+
+        return null;
     }
 
     private (double? load, double? temp, bool available) SampleGpu()
@@ -270,7 +320,7 @@ public sealed class HardwareMonitorService : IDisposable
             CpuName = _cpuName,
             CpuLoadPercent = Math.Round(cpuLoad, 0),
             CpuTempC = cpuTemp,
-            IsCpuTempAvailable = _lhmCpu is not null && cpuTemp is not null,
+            IsCpuTempAvailable = cpuTemp is not null,
             GpuName = _gpuName,
             GpuLoadPercent = gpuLoad,
             GpuTempC = gpuTemp,
@@ -285,6 +335,15 @@ public sealed class HardwareMonitorService : IDisposable
 
     public void Dispose()
     {
+        try
+        {
+            _thermalCounter?.Dispose();
+            _thermalCounter = null;
+        }
+        catch
+        {
+        }
+
         try
         {
             _lhmComputer?.Close();
